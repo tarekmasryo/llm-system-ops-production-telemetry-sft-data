@@ -79,10 +79,11 @@ python -m ruff check scripts
 ### Checksums
 
 ```bash
-python scripts/write_checksums.py --root . --out checksums.sha256
+python scripts/make_checksums.py
+python scripts/make_checksums.py --check
 ```
 
----
+Note: checksums are generated with LF line endings; on Windows, set `git config core.autocrlf false`.
 
 ## Example query (DuckDB SQL)
 

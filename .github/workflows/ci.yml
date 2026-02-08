@@ -27,3 +27,7 @@ jobs:
       - name: Validate dataset (strict)
         run: |
           python scripts/validate_dataset.py --data-dir data --strict
+
+      - name: Verify checksums
+        run: |
+          python scripts/make_checksums.py --check

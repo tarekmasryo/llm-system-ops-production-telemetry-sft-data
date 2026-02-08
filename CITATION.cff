@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this dataset, please cite it."
+title: "LLM System Ops Production Telemetry & SFT (Synthetic)"
+type: dataset
+authors:
+  - family-names: "Masryo"
+    given-names: "Tarek"
+license: "CC-BY-4.0"
+version: "1.0.1"
+date-released: "2026-02-08"
+repository-code: "https://github.com/tarekmasryo/llm-system-ops-production-telemetry-sft-data"
+keywords:
+  - llmops
+  - telemetry
+  - observability
+  - monitoring
+  - reliability
+  - sft
