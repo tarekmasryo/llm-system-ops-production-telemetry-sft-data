@@ -1,107 +1,85 @@
 # 🤖📈 LLM System Ops Telemetry (Synthetic)
 
-A **synthetic, production-style, multi-table LLM telemetry dataset** for **LLMOps analytics** and **decision-grade experiments**: monitor **cost**, **latency**, **tokens**, **failures**, **safety flags**, **tool usage**, and **user feedback** at the **interaction** level, aggregated into **sessions** and **users** — plus a **1:1 aligned SFT table** and a **prompt config dimension**.
+A **synthetic, multi-table dataset** that mimics how real teams log and operate **LLM systems in production**:
+requests, latency/cost, failure modes, safety/PII risk, user feedback, and an aligned **SFT (instruction tuning) samples** table.
 
-- **Time (UTC):** 2025-02-01 → 2025-04-30  
-- **Core grain:** 1 row = 1 **interaction** (request → response)  
-- **Canonical join:** `llm_system_interactions.prompt_id → llm_system_prompts_lookup.prompt_id`  
-- **Split:** `split` is deterministic and **group-safe** (derived from `session_id` hashing; prevents session leakage)
-
-> ✅ Synthetic data (safe for teaching / prototyping / portfolio notebooks).  
-> ⚠️ Not real user data.  
-> ⚠️ `cost_usd` and token fields are **synthetic estimates** (not billing truth).
+This repo is designed for **decision-grade ops notebooks** (release gating, risk slices, cost/latency trade-offs) and for
+building small **supervised models** from telemetry.
 
 ---
 
-## What’s inside (5 CSVs + dictionary)
+## What’s inside
 
-- `llm_system_interactions.csv` — **core fact table** (interaction-level telemetry)  
-- `llm_system_sessions_summary.csv` — **session aggregates**  
-- `llm_system_users_summary.csv` — **user aggregates**  
-- `llm_system_prompts_lookup.csv` — **prompt config dimension** keyed by `prompt_id`  
-- `llm_system_instruction_tuning_samples.csv` — **SFT samples (1:1)** aligned to interactions  
-- `data_dictionary.md` — full schema, types, formulas, and leakage notes  
+**Data (`data/`)**
+- `llm_system_interactions.csv` — one row per interaction (request/response + telemetry)
+- `llm_system_sessions_summary.csv` — per-session aggregates + risk flags
+- `llm_system_users_summary.csv` — per-user aggregates + risk flags
+- `llm_system_prompts_lookup.csv` — prompt templates + metadata (use-case, SHA, distribution)
+- `llm_system_instruction_tuning_samples.csv` — SFT-ready prompt/response pairs + metadata
 
-**Row counts**
-- `llm_system_interactions.csv`: 9,000  
-- `llm_system_sessions_summary.csv`: 1,595  
-- `llm_system_users_summary.csv`: 438  
-- `llm_system_prompts_lookup.csv`: 36  
-- `llm_system_instruction_tuning_samples.csv`: 9,000  
+**Dictionary**
+- `docs/data_dictionary.md` — human-readable dictionary
+- `data_dictionary.csv` — machine-readable dictionary (table/column/type/description)
 
 ---
 
 ## Schema (how to join)
 
-```text
-llm_system_users_summary (user_id)
-  └─ llm_system_sessions_summary (session_id, user_id)
-      └─ llm_system_interactions (interaction_id, session_id, user_id, prompt_id)
-          └─ llm_system_instruction_tuning_samples (sample_id, interaction_id, prompt_id)
-
-llm_system_prompts_lookup (prompt_id)  ──<  llm_system_interactions.prompt_id
-```
-
 ### Keys
-
-- `llm_system_interactions.csv`
-  - PK: `interaction_id`
-  - FKs: `session_id`, `user_id`, `prompt_id`
-- `llm_system_sessions_summary.csv`
-  - PK: `session_id`
-  - FK: `user_id`
-- `llm_system_users_summary.csv`
-  - PK: `user_id`
-- `llm_system_prompts_lookup.csv`
-  - PK: `prompt_id`
-- `llm_system_instruction_tuning_samples.csv`
-  - PK: `sample_id`
-  - FKs: `interaction_id` (**1:1** with interactions), `prompt_id` (many-to-one to prompts lookup)
+- `interactions.session_id` → `sessions_summary.session_id`
+- `interactions.user_id` → `users_summary.user_id`
+- `interactions.prompt_id` → `prompts_lookup.prompt_id`
+- `sft_samples.interaction_id` → `interactions.interaction_id` (aligned sample)
+- `sessions_summary.user_id` → `users_summary.user_id`
 
 ---
 
 ## Important semantics (read before modeling)
 
-- **Text fields**
-  - `llm_system_interactions.csv` includes **`response_text_snippet`** (a truncated preview) with:
-    - `response_text_snippet_len_chars`, `response_text_snippet_is_truncated`
-  - Full text lives in `llm_system_instruction_tuning_samples.csv`:
-    - `raw_request_text`, `raw_response_text`
-    - `sft_user_prompt`, `sft_assistant_response`
-
-- **Group-safe split**
-  - Use `split` for train/val/test. Avoid random row-level splits, or you may leak session patterns.
-
-- **Leakage note**
-  - Some observability fields are redundant by design.  
-    Example: when predicting `is_failure`, **drop** `failure_type` and failure-related flags.
+- **Synthetic ≠ trivial**: values are generated to resemble real telemetry distributions, but this is not real user data.
+- **Split leakage guard**: splits are intended to be **session-safe** (a session should not appear in multiple splits).
+- **Risk flags**: “risk” can mean policy violations, PII exposure, jailbreak attempts, or high-severity failures
+  (see dictionary notes for each table).
 
 ---
 
 ## Quickstart (Python)
 
 ```bash
-pip install pandas duckdb pyarrow
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-```python
-import pandas as pd
+### Validate the dataset
 
-inter   = pd.read_csv("llm_system_interactions.csv")
-sess    = pd.read_csv("llm_system_sessions_summary.csv")
-users   = pd.read_csv("llm_system_users_summary.csv")
-prompts = pd.read_csv("llm_system_prompts_lookup.csv")
-sft     = pd.read_csv("llm_system_instruction_tuning_samples.csv")
+```bash
+python scripts/validate_dataset.py --data-dir data
+python scripts/validate_dataset.py --data-dir data --strict
+```
 
-# Join session aggregates + prompt config onto interactions
-df = (inter
-      .merge(sess[["session_id", "risk_session_flag", "failure_rate", "total_requests"]],
-             on="session_id", how="left")
-      .merge(prompts[["prompt_id", "instruction_template", "use_case"]],
-             on="prompt_id", how="left"))
+### Build derived views
 
-print(df.shape)
-print(df["split"].value_counts(dropna=False))
+```bash
+python scripts/build_views.py --data-dir data --out-dir generated
+```
+
+Outputs:
+- `generated/llm_system_interactions_enriched.csv`
+- `generated/llm_system_sft_training_pairs.csv`
+
+### Lint (scripts only)
+
+```bash
+python -m ruff check scripts --fix
+python -m ruff format scripts
+python -m ruff check scripts
+```
+
+### Checksums
+
+```bash
+python scripts/write_checksums.py --root . --out checksums.sha256
 ```
 
 ---
@@ -109,16 +87,19 @@ print(df["split"].value_counts(dropna=False))
 ## Example query (DuckDB SQL)
 
 ```sql
+-- Top 10 prompt templates by failure rate (min 500 interactions)
 SELECT
-  model_name,
+  p.instruction_template,
   COUNT(*) AS n,
-  AVG(cost_usd) AS avg_cost_usd,
-  AVG(latency_ms) AS avg_latency_ms,
-  AVG(response_quality_score) AS avg_quality,
-  AVG(CASE WHEN is_failure THEN 1 ELSE 0 END) AS failure_rate
-FROM read_csv_auto('llm_system_interactions.csv')
+  AVG(i.is_failure::INT) AS failure_rate,
+  AVG(i.latency_ms) AS avg_latency_ms,
+  AVG(i.cost_usd) AS avg_cost_usd
+FROM read_csv_auto('data/llm_system_interactions.csv') i
+JOIN read_csv_auto('data/llm_system_prompts_lookup.csv') p
+  ON i.prompt_id = p.prompt_id
 GROUP BY 1
-ORDER BY avg_quality DESC, avg_cost_usd ASC
+HAVING n >= 500
+ORDER BY failure_rate DESC
 LIMIT 10;
 ```
 
@@ -126,14 +107,13 @@ LIMIT 10;
 
 ## Good for (decision-grade notebooks)
 
-- Monitoring: trends of cost/tokens/latency/failure, peak-hour slices  
-- Failure RCA: tool_error vs hallucination vs safety_block… + retry effectiveness  
-- Cost–quality trade-offs: Pareto frontiers, routing suggestions, rollout gating  
-- Tool impact: how `tools_used` changes quality/failure/latency  
-- CSAT slices: feedback response rate, negative feedback investigation  
+- **Release gating:** quality × cost × latency (before/after a model/prompt change)
+- **Failure taxonomy:** where errors happen (use-case × risk level × segment)
+- **Risk slices:** PII / policy / jailbreak patterns
+- **SFT prep:** filter and export aligned prompt/response pairs by use-case or risk
 
 ---
 
 ## License
 
-**CC BY 4.0** — share/adapt with attribution.
+See `LICENSE`.
