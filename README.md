@@ -19,7 +19,6 @@ building small **supervised models** from telemetry.
 
 **Dictionary**
 - `docs/data_dictionary.md` — human-readable dictionary
-- `data_dictionary.csv` — machine-readable dictionary (table/column/type/description)
 
 ---
 
